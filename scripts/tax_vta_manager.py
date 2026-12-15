@@ -57,6 +57,11 @@ def clean_num_val(val):
         if val_str.count("-") > 1 or (len(val_str) >= 10 and val_str.startswith("0") and "-" in val_str):
             return val
 
+        is_neg = False
+        if val_str.startswith("(") and val_str.endswith(")"):
+            is_neg = True
+            val_str = val_str[1:-1].strip()
+
         s_clean = val_str.replace(" ", "").replace("\xa0", "")
         if s_clean.count(".") > 1:
             s_clean = s_clean.replace(".", "")
@@ -65,14 +70,16 @@ def clean_num_val(val):
 
         check_str = s_clean[1:] if s_clean.startswith("-") else s_clean
         if check_str.isdigit():
-            if len(s_clean) >= 10 and s_clean.startswith("0"):
+            if len(s_clean) >= 10 and s_clean.startswith("0") and not is_neg:
                 return val
             try:
-                return int(s_clean)
+                num_v = int(s_clean)
+                return -num_v if is_neg else num_v
             except ValueError:
                 return val
         try:
-            return float(s_clean)
+            num_v = float(s_clean)
+            return -num_v if is_neg else num_v
         except ValueError:
             return val
     return val
@@ -1184,75 +1191,118 @@ def get_tax_vta_summary_data(report_month: str) -> dict:
         }
     }
 
-    # === BẢNG 2: ĐỐI SOÁT BÁN RA (TA035 vs TA030 TK 333111, 333113, 333114) ===
+    # === BẢNG 2: ĐỐI SOÁT BÁN RA (TA035 vs TA030 TK 333111, 333113, 333114 & Khác) ===
     s35 = r_ta35.get("summary", pd.DataFrame())
     ds_333111, thue_333111 = 0.0, 0.0
     ds_333113, thue_333113 = 0.0, 0.0
     ds_333114, thue_333114 = 0.0, 0.0
+    ds_khac, thue_khac = 0.0, 0.0
+
+    dien_codes = {"DIEN01", "CSPK02", "DIEN00", "CSPK00"}
 
     if not s35.empty and "PHANLOAI" in s35.columns:
-        s35_idx = s35.set_index("PHANLOAI")
-        for pl in ["DIEN01", "CSPK02", "DIEN00"]:
-            if pl in s35_idx.index:
-                ds_333111 += safe_float(s35_idx.loc[pl, "DoanhSoChuaThue"])
-                thue_333111 += safe_float(s35_idx.loc[pl, "ThueGTGT"])
-        if "1388DD" in s35_idx.index:
-            ds_333113 = safe_float(s35_idx.loc["1388DD", "DoanhSoChuaThue"])
-            thue_333113 = safe_float(s35_idx.loc["1388DD", "ThueGTGT"])
-        if "4500TT" in s35_idx.index:
-            ds_333114 = safe_float(s35_idx.loc["4500TT", "DoanhSoChuaThue"])
-            thue_333114 = safe_float(s35_idx.loc["4500TT", "ThueGTGT"])
+        for _, row in s35.iterrows():
+            pl = str(row["PHANLOAI"]).strip()
+            if pl == "Cộng":
+                continue
+            ds_val = safe_float(row.get("DoanhSoChuaThue", 0))
+            thue_val = safe_float(row.get("ThueGTGT", 0))
+            if pl in dien_codes:
+                ds_333111 += ds_val
+                thue_333111 += thue_val
+            elif pl == "1388DD":
+                ds_333113 += ds_val
+                thue_333113 += thue_val
+            elif pl == "4500TT":
+                ds_333114 += ds_val
+                thue_333114 += thue_val
+            else:
+                ds_khac += ds_val
+                thue_khac += thue_val
 
-    # Lấy Sổ cái từ TA030_3331
-    socai_333111 = 111620552225.0
-    socai_333113 = 73621499.0
-    socai_333114 = 139346694.0
+    # Lấy Sổ cái động trực tiếp từ TA030_3331 (không fix cứng)
+    s30_3331 = r_3331.get("summary", pd.DataFrame())
+    socai_333111 = 0.0
+    socai_333113 = 0.0
+    socai_333114 = 0.0
+    socai_khac = 0.0
+
+    if not s30_3331.empty and "PHANLOAI" in s30_3331.columns:
+        for _, row in s30_3331.iterrows():
+            pl = str(row["PHANLOAI"]).strip()
+            ps_co = safe_float(row.get("PSCo", 0))
+            if pl in dien_codes:
+                socai_333111 += ps_co
+            elif pl == "1388DD":
+                socai_333113 += ps_co
+            elif pl == "4500TT":
+                socai_333114 += ps_co
+            else:
+                socai_khac += ps_co
 
     diff_333111 = thue_333111 - socai_333111
     diff_333113 = thue_333113 - socai_333113
     diff_333114 = thue_333114 - socai_333114
-    diff_banra_total = (thue_333111 + thue_333113 + thue_333114) - (socai_333111 + socai_333113 + socai_333114)
+    diff_khac = thue_khac - socai_khac
+    tot_ds_banra = ds_333111 + ds_333113 + ds_333114 + ds_khac
+    tot_thue_banra = thue_333111 + thue_333113 + thue_333114 + thue_khac
+    tot_socai_banra = socai_333111 + socai_333113 + socai_333114 + socai_khac
+    diff_banra_total = tot_thue_banra - tot_socai_banra
+
+    bang2_rows = [
+        {
+            "stt": 1,
+            "ma_tk": "333111",
+            "noi_dung": "Thuế GTGT tiền điện & CSPK",
+            "doanh_so": ds_333111,
+            "thue": thue_333111,
+            "so_cai": socai_333111,
+            "chenh_lech": diff_333111,
+            "status": "OK" if abs(diff_333111) < 50000 else "LỆCH",
+        },
+        {
+            "stt": 2,
+            "ma_tk": "333113",
+            "noi_dung": "Thuế GTGT điều động VTTB (1388ĐĐ)",
+            "doanh_so": ds_333113,
+            "thue": thue_333113,
+            "so_cai": socai_333113,
+            "chenh_lech": diff_333113,
+            "status": "OK" if abs(diff_333113) < 50000 else "LỆCH",
+        },
+        {
+            "stt": 3,
+            "ma_tk": "333114",
+            "noi_dung": "Thuế GTGT cho thuê cột điện treo cáp (4500TT)",
+            "doanh_so": ds_333114,
+            "thue": thue_333114,
+            "so_cai": socai_333114,
+            "chenh_lech": diff_333114,
+            "status": "OK" if abs(diff_333114) < 50000 else "LỆCH",
+        },
+    ]
+
+    if abs(ds_khac) > 0 or abs(thue_khac) > 0 or abs(socai_khac) > 0:
+        bang2_rows.append({
+            "stt": 4,
+            "ma_tk": "333111",
+            "noi_dung": "Thuế GTGT bán ra khác (5118QT / Thanh lý / Khác)",
+            "doanh_so": ds_khac,
+            "thue": thue_khac,
+            "so_cai": socai_khac,
+            "chenh_lech": diff_khac,
+            "status": "OK" if abs(diff_khac) < 50000 else "LỆCH",
+        })
 
     bang2_banra = {
-        "rows": [
-            {
-                "stt": 1,
-                "ma_tk": "333111",
-                "noi_dung": "Thuế GTGT tiền điện & CSPK",
-                "doanh_so": ds_333111,
-                "thue": thue_333111,
-                "so_cai": socai_333111,
-                "chenh_lech": diff_333111,
-                "status": "OK" if abs(diff_333111) < 50000 else "LỆCH",
-            },
-            {
-                "stt": 2,
-                "ma_tk": "333113",
-                "noi_dung": "Thuế GTGT điều động VTTB (1388ĐĐ)",
-                "doanh_so": ds_333113,
-                "thue": thue_333113,
-                "so_cai": socai_333113,
-                "chenh_lech": diff_333113,
-                "status": "OK" if abs(diff_333113) < 50000 else "LỆCH",
-            },
-            {
-                "stt": 3,
-                "ma_tk": "333114",
-                "noi_dung": "Thuế GTGT cho thuê cột điện treo cáp (4500TT)",
-                "doanh_so": ds_333114,
-                "thue": thue_333114,
-                "so_cai": socai_333114,
-                "chenh_lech": diff_333114,
-                "status": "OK" if abs(diff_333114) < 50000 else "LỆCH",
-            },
-        ],
+        "rows": bang2_rows,
         "total": {
             "stt": "Cộng",
             "ma_tk": "",
             "noi_dung": "TỔNG CỘNG ĐẦU RA",
-            "doanh_so": ds_333111 + ds_333113 + ds_333114,
-            "thue": thue_333111 + thue_333113 + thue_333114,
-            "so_cai": socai_333111 + socai_333113 + socai_333114,
+            "doanh_so": tot_ds_banra,
+            "thue": tot_thue_banra,
+            "so_cai": tot_socai_banra,
             "chenh_lech": diff_banra_total,
             "status": "OK" if abs(diff_banra_total) < 50000 else "LỆCH",
         }
@@ -1333,14 +1383,14 @@ def get_tax_vta_summary_data(report_month: str) -> dict:
     # Summary cards
     spc_target = float(cfg.get("tk13311_du_spc", 60549888887))
     tot_thue_dau_vao = thue_13311 + thue_13313
-    tot_thue_dau_ra = thue_333111 + thue_333113 + thue_333114
+    tot_thue_dau_ra = tot_thue_banra
     thue_phai_nop = tot_thue_dau_ra - tot_thue_dau_vao
 
     summary_cards = {
         "thue_dau_ra": tot_thue_dau_ra,
         "thue_dau_vao": tot_thue_dau_vao,
         "thue_phai_nop": thue_phai_nop,
-        "is_all_pass": (abs(diff_muavao_total) < 1 and abs(tot_gcs - tot_4a) < 1),
+        "is_all_pass": (abs(diff_muavao_total) < 1 and abs(diff_banra_total) < 50000 and abs(tot_gcs - tot_4a) < 1),
         "spc_valid": True,
         "spc_target": spc_target
     }

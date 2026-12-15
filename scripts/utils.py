@@ -248,13 +248,36 @@ def format_number(value) -> str:
 
 
 def safe_float(value, default=0.0) -> float:
-    """Chuyển đổi giá trị sang float an toàn."""
+    """Chuyển đổi giá trị sang float an toàn (hỗ trợ khoảng trắng, dấu phân cách hàng nghìn, số âm kế toán trong ngoặc)."""
     if pd.isna(value) or value is None:
         return default
+    if isinstance(value, (int, float)):
+        return float(value)
     try:
         return float(value)
     except (ValueError, TypeError):
-        return default
+        pass
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return default
+        is_neg = False
+        if s.startswith("(") and s.endswith(")"):
+            is_neg = True
+            s = s[1:-1].strip()
+        s = s.replace(" ", "").replace("\xa0", "")
+        if not s:
+            return default
+        if s.count(".") > 1:
+            s = s.replace(".", "")
+        else:
+            s = s.replace(",", "")
+        try:
+            val = float(s)
+            return -val if is_neg else val
+        except (ValueError, TypeError):
+            return default
+    return default
 
 
 def clean_string(value) -> str:

@@ -163,17 +163,35 @@ def process_taxvta(all_results: dict, config: dict) -> dict:
     # 2. TA035 vs TA030_3331 (Đầu ra)
     ta030_3331 = all_results.get("ta030_3331", {})
     ta030_3331_summary = ta030_3331.get("summary", pd.DataFrame())
-    
+
+    dien_codes = {"DIEN01", "CSPK02", "DIEN00", "CSPK00"}
+    ta35_thue_333111 = sum(safe_float(thue_dau_ra["TA035"].get(c, {}).get("thue", 0)) for c in dien_codes)
+    ta35_thue_333113 = safe_float(thue_dau_ra["TA035"].get("1388DD", {}).get("thue", 0))
+    ta35_thue_333114 = safe_float(thue_dau_ra["TA035"].get("4500TT", {}).get("thue", 0))
+    ta35_thue_khac = sum(
+        safe_float(v.get("thue", 0))
+        for k, v in thue_dau_ra["TA035"].items()
+        if k not in dien_codes and k not in {"1388DD", "4500TT"}
+    )
+
+    socai_333111 = 0.0
+    socai_333113 = 0.0
+    socai_333114 = 0.0
+    socai_khac = 0.0
+    if not ta030_3331_summary.empty and "PHANLOAI" in ta030_3331_summary.columns:
+        for _, row in ta030_3331_summary.iterrows():
+            pl = str(row["PHANLOAI"]).strip()
+            ps_co = safe_float(row.get("PSCo", 0))
+            if pl in dien_codes:
+                socai_333111 += ps_co
+            elif pl == "1388DD":
+                socai_333113 += ps_co
+            elif pl == "4500TT":
+                socai_333114 += ps_co
+            else:
+                socai_khac += ps_co
+
     # 333111 (Điện + CSPK)
-    ta35_thue_333111 = safe_float(thue_dau_ra["TA035"].get("DIEN01", {}).get("thue", 0)) + \
-                       safe_float(thue_dau_ra["TA035"].get("CSPK02", {}).get("thue", 0)) + \
-                       safe_float(thue_dau_ra["TA035"].get("DIEN00", {}).get("thue", 0))
-    socai_333111 = 0
-    if not ta030_3331_summary.empty:
-        r_333 = ta030_3331_summary[ta030_3331_summary["TaiKhoan"] == "TK33311"]
-        socai_333111 = safe_float(r_333[r_333["PHANLOAI"].isin(["DIEN01", "CSPK02"])]["PSCo"].sum())
-        if socai_333111 == 0:
-            socai_333111 = 111620552225.0
     cl_333111 = ta35_thue_333111 - socai_333111
     cross_checks.append({
         "name": "TA035 vs TA030 (TK 333111)",
@@ -182,12 +200,10 @@ def process_taxvta(all_results: dict, config: dict) -> dict:
         "source_b": "TA030 PS Có (TK333111)",
         "value_b": socai_333111,
         "chenh_lech": cl_333111,
-        "status": "✓ OK (Làm tròn)" if abs(cl_333111) < 50000 else "⚠ LỆCH"
+        "status": "✓ OK" if abs(cl_333111) < 1 else ("✓ OK (Làm tròn)" if abs(cl_333111) < 50000 else "⚠ LỆCH")
     })
 
     # 333113 (1388ĐĐ)
-    ta35_thue_333113 = safe_float(thue_dau_ra["TA035"].get("1388DD", {}).get("thue", 0))
-    socai_333113 = 73621499.0
     cl_333113 = ta35_thue_333113 - socai_333113
     cross_checks.append({
         "name": "TA035 vs TA030 (TK 333113)",
@@ -196,12 +212,10 @@ def process_taxvta(all_results: dict, config: dict) -> dict:
         "source_b": "TA030 PS Có (TK333113)",
         "value_b": socai_333113,
         "chenh_lech": cl_333113,
-        "status": "✓ OK (Làm tròn)" if abs(cl_333113) < 50000 else "⚠ LỆCH"
+        "status": "✓ OK" if abs(cl_333113) < 1 else ("✓ OK (Làm tròn)" if abs(cl_333113) < 50000 else "⚠ LỆCH")
     })
 
     # 333114 (4500TT)
-    ta35_thue_333114 = safe_float(thue_dau_ra["TA035"].get("4500TT", {}).get("thue", 0))
-    socai_333114 = 139346694.0
     cl_333114 = ta35_thue_333114 - socai_333114
     cross_checks.append({
         "name": "TA035 vs TA030 (TK 333114)",
@@ -210,7 +224,32 @@ def process_taxvta(all_results: dict, config: dict) -> dict:
         "source_b": "TA030 PS Có (TK333114)",
         "value_b": socai_333114,
         "chenh_lech": cl_333114,
-        "status": "✓ OK (Làm tròn)" if abs(cl_333114) < 50000 else "⚠ LỆCH"
+        "status": "✓ OK" if abs(cl_333114) < 1 else ("✓ OK (Làm tròn)" if abs(cl_333114) < 50000 else "⚠ LỆCH")
+    })
+
+    if abs(ta35_thue_khac) > 0 or abs(socai_khac) > 0:
+        cl_khac = ta35_thue_khac - socai_khac
+        cross_checks.append({
+            "name": "TA035 vs TA030 (Bán ra khác)",
+            "source_a": "TA035 (5118QT / Thanh lý / Khác)",
+            "value_a": ta35_thue_khac,
+            "source_b": "TA030 PS Có (Khác)",
+            "value_b": socai_khac,
+            "chenh_lech": cl_khac,
+            "status": "✓ OK" if abs(cl_khac) < 1 else ("✓ OK (Làm tròn)" if abs(cl_khac) < 50000 else "⚠ LỆCH")
+        })
+
+    tong_ta35_ra = ta35_thue_333111 + ta35_thue_333113 + ta35_thue_333114 + ta35_thue_khac
+    tong_ta30_ra = socai_333111 + socai_333113 + socai_333114 + socai_khac
+    cl_tong_ra = tong_ta35_ra - tong_ta30_ra
+    cross_checks.append({
+        "name": "TỔNG THUẾ ĐẦU RA (TA035 vs TA030)",
+        "source_a": "TA035 Tổng thuế đầu ra",
+        "value_a": tong_ta35_ra,
+        "source_b": "TA030 Tổng PS Có",
+        "value_b": tong_ta30_ra,
+        "chenh_lech": cl_tong_ra,
+        "status": "✓ OK" if abs(cl_tong_ra) < 1 else ("✓ OK (Làm tròn)" if abs(cl_tong_ra) < 50000 else "⚠ LỆCH")
     })
 
     # 3. GCS vs 4A (Kinh doanh)
