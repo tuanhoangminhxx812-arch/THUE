@@ -256,46 +256,68 @@ def build_t_account_html(kiem_do):
         note_html = f'<div class="note">{note}</div>' if note else ""
         return f'<div class="{cls}"><div class="t-cell label">{label}{note_html}</div>{debit_html}{credit_html}</div>'
 
-    # === TK333111 (bên trái) ===
+    # === TK333111 (bên trái - theo đúng mẫu Excel anh gửi) ===
     left = '<div class="t-account">'
     left += '<div class="t-account-title left">TK 333111 - Thuế GTGT Phải Nộp</div>'
     left += '<div class="t-account-header left"><span></span><span>NỢ</span><span>CÓ</span></div>'
-    left += t_row("Dư Nợ đầu kỳ HCM", tk333.get("du_dau_ky_hcm"), None, "Số nộp thừa kỳ trước chuyển sang")
-    if safe_float(tk333.get("du_dau_ky_spc", 0)) > 0:
-        left += t_row("Số dư SPC", tk333.get("du_dau_ky_spc"), None, "Số nộp dư của SPC Nợ TK333111")
-    left += t_row("PS Có trong kỳ", None, tk333.get("ps_co"), "Thuế đầu ra phát sinh (TA030_TK3331)")
-    left += t_row("KC 13311→333111 (SXKD)", tk333.get("kc_13311"), None, "Bù trừ thuế mua vào SXKD")
-    left += t_row("KC 13313→333111 (XDCB)", tk333.get("kc_13313"), None, "Bù trừ thuế mua vào XDCB")
 
-    tong_no = safe_float(tk333.get("du_dau_ky_hcm", 0)) + safe_float(tk333.get("kc_13311", 0)) + safe_float(tk333.get("kc_13313", 0))
-    left += t_row("Tổng phát sinh & Dư ĐK", tong_no, tk333.get("ps_co"), is_total=True)
-    
-    du_co_cuoi = safe_float(tk333.get("ps_co", 0)) - tong_no
-    if du_co_cuoi >= 0:
-        left += t_row("Dư Có cuối kỳ (Phải nộp)", None, du_co_cuoi, "Nghĩa vụ thuế GTGT phải nộp NSNN", is_total=True, color="blue")
+    du_dk_no = safe_float(tk333.get("du_dau_ky_no", 0))
+    du_dk_co = safe_float(tk333.get("du_dau_ky_co", 0))
+    left += t_row(
+        "Số dư HCM (Đầu kỳ)",
+        du_dk_no if du_dk_no > 0 else 0,
+        du_dk_co if du_dk_co > 0 else None,
+        "Số dư đầu kỳ từ TA030_TK3331"
+    )
+    left += t_row("Số dư SPC (Đầu kỳ)", None, None, "Số nộp dư của SPC Nợ TK33311 → không được khấu trừ, để nguyên")
+    left += t_row("Phát sinh tháng này", None, tk333.get("ps_co"), "Thuế đầu ra phát sinh trong kỳ (TA030_TK3331)")
+    left += t_row("KC 13311→333111 (SXKD)", tk333.get("kc_13311"), None, "Kết chuyển thuế mua vào SXKD")
+    left += t_row("KC 13313→333111 (XDCB & VTĐĐ)", tk333.get("kc_13313"), None, "Kết chuyển thuế mua vào XDCB & VTĐĐ")
+
+    da_nop = safe_float(tk333.get("da_nop_thue", 0))
+    if abs(da_nop) > 0.5:
+        left += t_row(tk333.get("da_nop_label", "Phải nộp tiền thuế GTGT kỳ trước"), da_nop, None, "Nộp thuế GTGT kỳ trước vào NSNN")
+
+    tong_ps_no = safe_float(tk333.get("tong_ps_no", 0))
+    tong_ps_co = safe_float(tk333.get("tong_ps_co", tk333.get("ps_co", 0)))
+    left += t_row("Tổng phát sinh trong kỳ", tong_ps_no, tong_ps_co, is_total=True)
+
+    du_ck_no = safe_float(tk333.get("du_cuoi_ky_no", 0))
+    du_ck_co = safe_float(tk333.get("du_cuoi_ky_co", 0))
+    if du_ck_no > 0:
+        left += t_row("Số dư cuối kỳ HCM", du_ck_no, None, "Số dư Nợ cuối kỳ trên sổ TK 333111")
     else:
-        left += t_row("Dư Nợ cuối kỳ (Nộp thừa)", abs(du_co_cuoi), None, "Số thuế còn được khấu trừ/cấn trừ kỳ sau", is_total=True, color="blue")
+        left += t_row("Số dư cuối kỳ HCM", None, du_ck_co, "Số dư Có cuối kỳ trên sổ TK 333111")
+
+    du_spc_333 = safe_float(tk333.get("du_dau_ky_spc", 1500000000))
+    left += t_row("Số dư SPC cố định", du_spc_333, None, "Giữ nguyên số dư nộp thừa của SPC")
+
+    cong_net = safe_float(tk333.get("cong_net", 0))
+    if cong_net < 0:
+        left += t_row("CỘNG (Số thuế phải nộp)", f"({fmt(abs(cong_net))})" if False else None, abs(cong_net), f"Số thuế phải nộp kỳ này: {fmt(abs(cong_net))} đ", is_total=True, color="blue")
+    else:
+        left += t_row("CỘNG (Còn cấn trừ kỳ sau)", cong_net, None, "Số còn được cấn trừ tháng sau", is_total=True, color="blue")
     left += '</div>'
 
-    # === TK13311 (bên phải) ===
+    # === TK13311 (bên phải - theo đúng mẫu Excel anh gửi) ===
     right = '<div class="t-account">'
     right += '<div class="t-account-title right">TK 13311 - Thuế GTGT Được Khấu Trừ</div>'
     right += '<div class="t-account-header right"><span></span><span>NỢ</span><span>CÓ</span></div>'
-    right += t_row("Dư Nợ SPC đầu kỳ", tk133.get("du_dau_ky"), None, "Số dư cố định 60.549.888.887 đ (giữ nguyên)", color="green")
-    right += t_row("PS Nợ trong kỳ", tk133.get("ps_no"), None, "Thuế mua vào phát sinh kỳ này (TA036)", color="green")
-    right += t_row("KC 133→333", None, tk133.get("kc_333"), "Kết chuyển sang TK 333111 bù trừ", color="green")
 
-    tong_no_133 = safe_float(tk133.get("du_dau_ky", 0)) + safe_float(tk133.get("ps_no", 0))
-    tong_co_133 = safe_float(tk133.get("kc_333", 0))
-    right += t_row("Tổng Nợ / Có", tong_no_133, tong_co_133, is_total=True, color="green")
+    du_dk_133 = safe_float(tk133.get("du_dau_ky", 0))
+    ps_no_133 = safe_float(tk133.get("ps_no", 0))
+    kc_333_133 = safe_float(tk133.get("kc_333", 0))
+    du_cuoi_133 = safe_float(tk133.get("du_cuoi_ky", du_dk_133 + ps_no_133 - kc_333_133))
+    du_spc_133 = safe_float(tk133.get("du_cuoi_ky_spc", 0))
+    con_kt_133 = safe_float(tk133.get("con_kt_thuc_te", du_cuoi_133 - du_spc_133))
 
-    du_cuoi = tong_no_133 - tong_co_133
-    right += t_row("Dư Nợ cuối kỳ", du_cuoi, None, "Dư Nợ cuối kỳ tài khoản 13311", color="green")
-
-    du_spc = safe_float(tk133.get("du_cuoi_ky_spc", 0))
-    con_kt = du_cuoi - du_spc
-    right += t_row("Dư Nợ SPC cố định", du_spc, None, "Yêu cầu bắt buộc giữ nguyên", color="green")
-    right += t_row("Còn được KT thực tế", con_kt, None, "Số thuế còn được khấu trừ kỳ sau", is_total=True, color="green")
+    right += t_row("Số dư SPC (đầu kỳ)", du_dk_133, None, "Số dư Nợ 13311 của SPC không được khấu trừ (giữ nguyên)", color="green")
+    right += t_row("Phát sinh tháng này", ps_no_133, None, "Thuế mua vào phát sinh kỳ này (TK 13311)", color="green")
+    right += t_row("KC 133→333", None, kc_333_133, "Kết chuyển sang TK 333111 bù trừ", color="green")
+    right += t_row("Tổng phát sinh trong kỳ", ps_no_133, kc_333_133, is_total=True, color="green")
+    right += t_row("Số dư cuối kỳ", du_cuoi_133, None, "Giữ nguyên số dư", color="green")
+    right += t_row("Số dư SPC cố định", du_spc_133, None, "Yêu cầu bắt buộc giữ nguyên", color="green")
+    right += t_row("Số còn được KT thực tế", con_kt_133, None, "Số thuế còn được khấu trừ kỳ sau", is_total=True, color="green")
     right += '</div>'
 
     html = f'<div class="t-account-container">{left}<div class="t-divider">⟷</div>{right}</div>'

@@ -294,54 +294,110 @@ def process_taxvta(all_results: dict, config: dict) -> dict:
         "status": "✓ OK (Khớp chuẩn)" if abs(cl_spc) < 1 else "🚨 LỆCH"
     })
 
-    # === KIỂM DÒ THEO TÀI KHOẢN (Layout chữ T) ===
-    # Khởi tạo cấu trúc T-account
-    kiem_do = {
-        "TK333111": {
-            "du_dau_ky_hcm": 922629212.0,  # Dư Nợ đầu kỳ HCM từ TA030_TK3331
-            "ps_co": 111833520418.0,       # PS Có tháng này từ TA030_TK3331
-            "kc_13311": 102486905433.0,    # KC 13311→333111 SXKD
-            "kc_13313": 82013214.0,        # KC 13313→333111 XDCB
-            "du_cuoi_ky_hcm": 9264601771.0,# Chênh lệch thuế tháng này (hoặc 8.341.972.559 đ sau trừ dư đầu kỳ)
-            "du_dau_ky_spc": 0.0,
-        },
-        "TK13311": {
-            "du_dau_ky": spc_target,       # Dư Nợ SPC cố định
-            "ps_no": 102486905433.0,       # Phát sinh thuế mua vào
-            "kc_333": 102486905433.0,      # Kết chuyển toàn bộ sang 333111
-            "du_cuoi_ky_spc": spc_target,  # Dư cuối kỳ SPC cố định không đổi
-        }
-    }
+    # === KIỂM DÒ THEO TÀI KHOẢN (Layout chữ T - Đọc động 100% từ TA030_3331 & TA030_1331) ===
+    spc_333_target = float(config.get("tk333111_du_spc", 1500000000))
 
-    # Đọc số liệu thực tế nếu có
+    # --- 1. TK 13311 ---
+    du_dk_1331_dict = ta030_1331.get("du_dau_ky", {}).get("TK13311", {})
+    du_dk_13311 = safe_float(du_dk_1331_dict.get("no", spc_target))
+    ps_no_13311 = 0.0
+    kc_333_13311 = 0.0
+    kc_13313_from_1331 = 0.0
+
     ta030_1331_detail = ta030_1331.get("detail", pd.DataFrame())
     if not ta030_1331_detail.empty:
         t_13311 = ta030_1331_detail[(ta030_1331_detail["TaiKhoan"] == "TK13311") & (ta030_1331_detail["LoaiDong"] == "TONG")]
         if not t_13311.empty:
-            kiem_do["TK13311"]["ps_no"] = safe_float(t_13311.iloc[0]["PSNo"])
-            kiem_do["TK13311"]["kc_333"] = safe_float(t_13311.iloc[0]["PSNo"])
-            kiem_do["TK333111"]["kc_13311"] = safe_float(t_13311.iloc[0]["PSNo"])
-            kiem_do["TK13311"]["kc_333"] = safe_float(t_13311.iloc[0]["PSCo"])
+            ps_no_13311 = safe_float(t_13311.iloc[0]["PSNo"])
+            kc_333_13311 = safe_float(t_13311.iloc[0]["PSCo"])
+        else:
+            d_13311 = ta030_1331_detail[(ta030_1331_detail["TaiKhoan"] == "TK13311") & (ta030_1331_detail["LoaiDong"] == "DATA")]
+            ps_no_13311 = safe_float(d_13311["PSNo"].sum())
+            kc_333_13311 = safe_float(d_13311["PSCo"].sum())
 
-        tong_13313 = ta030_1331_detail[
-            (ta030_1331_detail["TaiKhoan"] == "TK13313") &
-            (ta030_1331_detail["LoaiDong"] == "TONG")
-        ]
-        if not tong_13313.empty:
-            kiem_do["TK333111"]["kc_13313"] = safe_float(tong_13313.iloc[0]["PSCo"])
+        t_13313 = ta030_1331_detail[(ta030_1331_detail["TaiKhoan"] == "TK13313") & (ta030_1331_detail["LoaiDong"] == "TONG")]
+        if not t_13313.empty:
+            kc_13313_from_1331 = safe_float(t_13313.iloc[0]["PSCo"])
 
-    # Tính dư cuối kỳ TK333111 HCM = PS Có - KC 13311 - KC 13313 + Dư đầu kỳ HCM
-    ps_co_333 = kiem_do["TK333111"]["ps_co"]
-    kc_tong = kiem_do["TK333111"]["kc_13311"] + kiem_do["TK333111"]["kc_13313"]
-    kiem_do["TK333111"]["du_cuoi_ky_hcm"] = ps_co_333 - kc_tong + kiem_do["TK333111"]["du_dau_ky_hcm"]
+    du_ck_13311 = du_dk_13311 + ps_no_13311 - kc_333_13311
 
-    # === TK13311: Lấy dữ liệu ===
-    # Dư đầu kỳ Nợ từ TA030_TK1331
-    du_dk_1331 = ta030_1331.get("du_dau_ky", {}).get("TK13311", {})
-    kiem_do["TK13311"]["du_dau_ky"] = du_dk_1331.get("no", 0)
+    # --- 2. TK 333111 ---
+    du_dk_333_dict = ta030_3331.get("du_dau_ky", {}).get("TK33311", {})
+    du_dk_333_no = safe_float(du_dk_333_dict.get("no", 0.0))
+    du_dk_333_co = safe_float(du_dk_333_dict.get("co", 0.0))
 
-    # Số dư SPC cuối kỳ = 60.549.888.887 (cố định - thuế không được khấu trừ)
-    kiem_do["TK13311"]["du_cuoi_ky_spc"] = config.get("tk13311_du_spc", 60549888887)
+    ps_co_333 = tong_ta30_ra if tong_ta30_ra > 0 else tong_ta35_ra
+    da_nop_thue = 0.0
+    da_nop_label = "Đã nộp tiền thuế GTGT kỳ trước"
+    kc_13311_333 = kc_333_13311
+    kc_13313_333 = kc_13313_from_1331
+
+    ta030_3331_detail = ta030_3331.get("detail", pd.DataFrame())
+    if not ta030_3331_detail.empty:
+        d_333 = ta030_3331_detail[(ta030_3331_detail["TaiKhoan"] == "TK33311") & (ta030_3331_detail["LoaiDong"] == "DATA")]
+        if not d_333.empty:
+            ps_co_actual = safe_float(d_333["PSCo"].sum())
+            if ps_co_actual > 0:
+                ps_co_333 = ps_co_actual
+
+            tong_ps_no_333_all = safe_float(d_333["PSNo"].sum())
+            kc_13313_calc = 0.0
+            for _, row in d_333.iterrows():
+                ps_n = safe_float(row.get("PSNo", 0))
+                if abs(ps_n) < 0.5:
+                    continue
+                dg = str(row.get("DienGiai", "")).strip()
+                dg_low = dg.lower()
+                if "nộp" in dg_low or "nop" in dg_low:
+                    da_nop_thue += ps_n
+                    da_nop_label = dg
+                elif "13313" in dg_low or "đtxd" in dg_low or "dtxd" in dg_low or "xdcb" in dg_low or "vtđđ" in dg_low or "vtdd" in dg_low:
+                    kc_13313_calc += ps_n
+
+            # Đảm bảo cân đối tổng PS Nợ TK 333111: KC 13311 + KC 13313 + Đã nộp thuế = Tổng PS Nợ
+            if kc_13311_333 > 0:
+                rem = tong_ps_no_333_all - kc_13311_333 - da_nop_thue
+                if abs(rem) > 0.5:
+                    kc_13313_333 = rem
+            else:
+                kc_13313_333 = kc_13313_calc
+                kc_13311_333 = tong_ps_no_333_all - kc_13313_333 - da_nop_thue
+
+    tong_ps_no_333 = kc_13311_333 + kc_13313_333 + da_nop_thue
+    # Dư cuối kỳ trên sổ TK 333111 (dương = Dư Nợ, âm = Dư Có)
+    du_ck_333_net = (du_dk_333_no + tong_ps_no_333) - (du_dk_333_co + ps_co_333)
+    du_ck_333_no = du_ck_333_net if du_ck_333_net > 0 else 0.0
+    du_ck_333_co = abs(du_ck_333_net) if du_ck_333_net < 0 else 0.0
+    # CỘNG = Dư Nợ cuối kỳ - Dư Có cuối kỳ - Số dư Nợ SPC cố định (âm = Số thuế phải nộp)
+    cong_333_net = du_ck_333_net - spc_333_target
+
+    kiem_do = {
+        "TK333111": {
+            "du_dau_ky_no": du_dk_333_no,
+            "du_dau_ky_co": du_dk_333_co,
+            "du_dau_ky_hcm": du_dk_333_no,  # tương thích ngược
+            "du_dau_ky_spc": spc_333_target,
+            "ps_co": ps_co_333,
+            "kc_13311": kc_13311_333,
+            "kc_13313": kc_13313_333,
+            "da_nop_thue": da_nop_thue,
+            "da_nop_label": da_nop_label,
+            "tong_ps_no": tong_ps_no_333,
+            "tong_ps_co": ps_co_333,
+            "du_cuoi_ky_no": du_ck_333_no,
+            "du_cuoi_ky_co": du_ck_333_co,
+            "du_cuoi_ky_hcm": du_ck_333_co if du_ck_333_co > 0 else -du_ck_333_no,
+            "cong_net": cong_333_net,
+        },
+        "TK13311": {
+            "du_dau_ky": du_dk_13311,
+            "ps_no": ps_no_13311,
+            "kc_333": kc_333_13311,
+            "du_cuoi_ky": du_ck_13311,
+            "du_cuoi_ky_spc": spc_target,
+            "con_kt_thuc_te": du_ck_13311 - spc_target,
+        }
+    }
 
     return {
         "thue_dau_vao": thue_dau_vao,
