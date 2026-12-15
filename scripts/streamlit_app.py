@@ -455,6 +455,37 @@ def render_sidebar():
         if st.session_state.processed_month:
             st.success(f"✓ Đã nạp: {st.session_state.processed_month}")
 
+        # Tiện ích đổi tên kỳ nếu lỡ nạp nhầm tháng (ví dụ 2026-12 -> 2026-11)
+        with st.expander("✏️ Đổi tên kỳ (nếu nạp nhầm)", expanded=False):
+            new_m_name = st.text_input(
+                "Đổi kỳ đang chọn sang (YYYY-MM):",
+                value=selected_month,
+                key=f"rename_month_input_{selected_month}"
+            )
+            if st.button("Đổi Tên Kỳ", use_container_width=True, key="btn_rename_month"):
+                new_clean = new_m_name.strip()
+                try:
+                    datetime.strptime(new_clean, "%Y-%m")
+                except ValueError:
+                    st.error("Định dạng phải là YYYY-MM (ví dụ 2026-11).")
+                else:
+                    old_dir = get_input_base_dir() / selected_month
+                    new_dir = get_input_base_dir() / new_clean
+                    if new_clean == selected_month:
+                        st.info("Tên kỳ mới giống kỳ hiện tại.")
+                    elif new_dir.exists():
+                        st.error(f"Thư mục '{new_clean}' đã tồn tại!")
+                    elif old_dir.exists():
+                        old_dir.rename(new_dir)
+                        st.session_state.results = None
+                        st.session_state.taxvta = None
+                        st.session_state.bangke01 = None
+                        st.session_state.tokhai01 = None
+                        st.session_state.processed_month = None
+                        st.session_state.target_selected_month = new_clean
+                        st.session_state.trigger_process = True
+                        st.rerun()
+
         return selected_month, btn_process
 
 
