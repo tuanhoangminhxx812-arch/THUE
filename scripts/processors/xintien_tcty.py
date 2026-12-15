@@ -50,23 +50,21 @@ def extract_xintien_defaults(all_results: dict, config: dict) -> dict:
         for _, row in ta036_detail.iterrows():
             tk = str(row.get("TAIKHOAN", "")).strip()
             thue = safe_float(row.get("ThueGTGT", 0))
-            if tk == "TK13313":
-                dtxd += thue
-                continue
 
             item_norm = _normalize_text(row.get("MatHang", ""))
             seller_norm = _normalize_text(row.get("TenNguoiBan", ""))
+            is_chi_nhanh = seller_norm.startswith("cn ") or "chi nhanh" in seller_norm
+            is_tcty = ("tong cong ty dien luc" in seller_norm) and (not is_chi_nhanh)
 
-            # Nhận diện (2): Mua điện nội bộ từ Tổng công ty
-            if ("dien mua noi bo" in item_norm or "mua dien noi bo" in item_norm) or (
-                "tong cong ty dien luc" in seller_norm and "dien" in item_norm and "vtdd" not in item_norm and "dieu dong" not in item_norm
-            ):
+            # 1. Nhận diện (2): Mua điện nội bộ từ Tổng công ty (không lấy hóa đơn tiền điện tự dùng từ Chi nhánh)
+            if "dien mua noi bo" in item_norm or "mua dien noi bo" in item_norm:
                 mua_dien_tcty += thue
-            # Nhận diện (3): Nhận VTTB điều động từ Tổng công ty
-            elif "tong cong ty dien luc" in seller_norm and (
-                "vtdd" in item_norm or "dieu dong" in item_norm or "vttb" in item_norm
-            ):
+            # 2. Nhận diện (3): Nhận VTTB mua sắm tập trung điều động từ TCTY (bất kể TK13311 hay TK13313)
+            elif is_tcty and ("vtdd" in item_norm or "dieu dong" in item_norm or "vttb" in item_norm):
                 vttb_tcty += thue
+            # 3. Nhận diện (4): Đầu tư xây dựng (TK13313 thực tế, không gồm VTĐĐ)
+            elif tk == "TK13313":
+                dtxd += thue
 
     elif not ta036_summary.empty and "TAIKHOAN" in ta036_summary.columns:
         s36_idx = ta036_summary.set_index("TAIKHOAN")

@@ -1569,6 +1569,11 @@ def load_and_process_month_data(month: str, force_update_master: bool = False):
     st.session_state.bangke01 = process_bangke01(results, config)
     st.session_state.tokhai01 = process_tokhai01(results, taxvta, config)
     st.session_state.processed_month = month
+    # Xóa cache widget nhập liệu Tab Xin Tiền TCTY khi cập nhật lại dữ liệu để nạp số mới
+    if force_update_master:
+        for k in list(st.session_state.keys()):
+            if k.startswith(f"xt_{month}_"):
+                del st.session_state[k]
     return results, taxvta
 
 
