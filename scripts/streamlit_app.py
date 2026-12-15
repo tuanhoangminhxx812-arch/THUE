@@ -31,6 +31,9 @@ from processors.kd4a import process_kd4a
 from processors.taxvta import process_taxvta
 from processors.bangke01 import process_bangke01
 from processors.tokhai01 import process_tokhai01
+from processors.xintien_tcty import (
+    extract_xintien_defaults, calculate_xintien, export_xintien_excel
+)
 from report_builder import build_report
 from st_theme import apply_theme
 from tax_vta_manager import (
@@ -306,7 +309,10 @@ def build_t_account_html(kiem_do):
 def dialog_add_data(current_month: str = ""):
     st.markdown("Nhập kỳ báo cáo và chọn các file Excel ERP cần đưa vào:")
 
-    default_m = current_month if current_month else datetime.now().strftime("%Y-%m")
+    now = datetime.now()
+    prev_y, prev_m = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
+    default_prev = f"{prev_y}-{prev_m:02d}"
+    default_m = current_month if current_month else default_prev
     upload_month = st.text_input("Kỳ báo cáo (định dạng YYYY-MM):", value=default_m, key="dlg_upload_month")
 
     st.caption("Kéo & thả các file Excel ERP (.xlsx, .xls) của tháng:")
@@ -1322,6 +1328,168 @@ def _export_tokhai01_excel(tokhai01, config):
 
 
 # ============================================================
+# TAB 5: BẢNG THỐNG KÊ ĐỀ NGHỊ TỔNG CÔNG TY CẤP TIỀN THUẾ GTGT
+# ============================================================
+def render_tab_xintien(results, config):
+    """Tab Bảng thống kê tiền thuế GTGT phát sinh đề nghị Tổng công ty cấp tiền."""
+    st.markdown("### 💰 Bảng Thống Kê Tiền Thuế GTGT Đề Nghị Tổng Công Ty Cấp Tiền")
+
+    if not results:
+        st.info("ℹ️ Chưa có dữ liệu. Nhấn **Cập Nhật Dữ Liệu** trước.")
+        return
+
+    report_month = config.get("report_month", "") if config else ""
+    month_label = get_report_month_label(config) if config else ""
+    st.caption(f"Kỳ tính thuế: **{month_label}** | Đơn vị: đồng Việt Nam (Số liệu tự động nạp từ TA036 & TA035; có thể điều chỉnh hoặc để trống ô (14) để điền sau vào file Excel)")
+
+    defaults = extract_xintien_defaults(results, config)
+    k_prefix = f"xt_{report_month}"
+
+    # === KHU VỰC NHẬP / ĐIỀU CHỈNH CÁC CHỈ TIÊU ===
+    with st.expander("✏️ Điều chỉnh số liệu đầu vào / Nhập số tiền TCTY đã cấp tạm ứng (14)", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            val_a = st.number_input(
+                "(A) Thuế GTGT khấu trừ kỳ trước (HĐ điện)",
+                value=float(round(defaults["du_truoc_dien"])),
+                step=1000000.0,
+                format="%.0f",
+                key=f"{k_prefix}_a"
+            )
+            val_c2 = st.number_input(
+                "(2) Mua điện từ Tổng công ty (TK 13311)",
+                value=float(round(defaults["mua_dien_tcty"])),
+                step=1000000.0,
+                format="%.0f",
+                key=f"{k_prefix}_c2"
+            )
+        with c2:
+            val_c3 = st.number_input(
+                "(3) Nhận VTTB điều động từ TCTY (Nhập tay/Tự nhận)",
+                value=float(round(defaults["vttb_tcty"])),
+                step=1000000.0,
+                format="%.0f",
+                key=f"{k_prefix}_c3"
+            )
+            val_c4 = st.number_input(
+                "(4) Đầu tư xây dựng (TK 13313)",
+                value=float(round(defaults["dtxd"])),
+                step=1000000.0,
+                format="%.0f",
+                key=f"{k_prefix}_c4"
+            )
+        with c3:
+            val_c14 = st.number_input(
+                "(14) Số tiền TCTY đã cấp tạm ứng trong kỳ (Để 0 nếu điền sau)",
+                value=0.0,
+                step=1000000.0,
+                format="%.0f",
+                key=f"{k_prefix}_c14",
+                help="Lấy tổng phát sinh bên Có TK 3363611 & 3363613 (GL031). Anh có thể để 0 ở đây và điền trực tiếp vào ô màu vàng R10 sau khi xuất Excel."
+            )
+            st.caption("💡 Các chỉ tiêu tổng (1), (5), (6), (7), (8), (9), (10), (11), (15) tự động tính theo công thức chuẩn EVNHCMC.")
+
+    inputs = dict(defaults)
+    inputs["du_truoc_dien"] = val_a
+    inputs["mua_dien_tcty"] = val_c2
+    inputs["vttb_tcty"] = val_c3
+    inputs["dtxd"] = val_c4
+    inputs["tcty_da_cap"] = val_c14
+
+    calc = calculate_xintien(inputs)
+
+    # === 4 THẺ KPI TỔNG QUAN ===
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.markdown(
+            f"""
+            <div style="background: rgba(2, 136, 209, 0.12); border: 1px solid #03a9f4; border-radius: 8px; padding: 12px; text-align: center;">
+                <div style="color: #4fc3f7; font-size: 0.8rem; font-weight: 600;">(10) THUẾ PHÁT SINH TỜ KHAI</div>
+                <div style="color: #03a9f4; font-size: 1.35rem; font-weight: 700; margin-top: 4px;">{fmt(calc['phat_sinh'])}</div>
+                <div style="color: #9e9e9e; font-size: 0.72rem; margin-top: 2px;">{'Nộp NSNN' if calc['phat_sinh'] > 0 else 'Còn được khấu trừ'}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+    with k2:
+        lbl_k2 = "(11) MẢNG ĐIỆN SAU BÙ TRỪ" if calc["phat_sinh"] > 0 else "(12) THUẾ CÒN ĐƯỢC KHẤU TRỪ"
+        val_k2 = calc["dien_sau_bu_tru"] if calc["phat_sinh"] > 0 else calc["con_duoc_khau_tru"]
+        st.markdown(
+            f"""
+            <div style="background: rgba(239, 108, 0, 0.12); border: 1px solid #ff9800; border-radius: 8px; padding: 12px; text-align: center;">
+                <div style="color: #ffb74d; font-size: 0.8rem; font-weight: 600;">{lbl_k2}</div>
+                <div style="color: #ff9800; font-size: 1.35rem; font-weight: 700; margin-top: 4px;">{fmt(val_k2)}</div>
+                <div style="color: #9e9e9e; font-size: 0.72rem; margin-top: 2px;">Trước khi trừ tạm ứng TCTY</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+    with k3:
+        st.markdown(
+            f"""
+            <div style="background: rgba(156, 39, 176, 0.12); border: 1px solid #ba68c8; border-radius: 8px; padding: 12px; text-align: center;">
+                <div style="color: #ce93d8; font-size: 0.8rem; font-weight: 600;">(14) TCTY ĐÃ CẤP TẠM ỨNG</div>
+                <div style="color: #ba68c8; font-size: 1.35rem; font-weight: 700; margin-top: 4px;">{fmt(calc['tcty_da_cap'])}</div>
+                <div style="color: #9e9e9e; font-size: 0.72rem; margin-top: 2px;">TK 3363611 & 3363613 (Có)</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+    with k4:
+        st.markdown(
+            f"""
+            <div style="background: rgba(46, 125, 50, 0.16); border: 2px solid #4caf50; border-radius: 8px; padding: 12px; text-align: center;">
+                <div style="color: #81c784; font-size: 0.8rem; font-weight: 700;">(15) TỔNG ĐỀ NGHỊ TCTY CẤP</div>
+                <div style="color: #4caf50; font-size: 1.35rem; font-weight: 800; margin-top: 4px;">{fmt(calc['con_duoc_cap'])}</div>
+                <div style="color: #9e9e9e; font-size: 0.72rem; margin-top: 2px;">Số tiền làm công văn xin cấp</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    if calc["phat_sinh"] > 0:
+        st.info(
+            f"📌 **Diễn giải cấu thành số tiền đề nghị TCTY cấp `(15) = {fmt(calc['con_duoc_cap'])} đ`:** "
+            f"Gồm **`{fmt(calc['phat_sinh'])} đ`** nộp NSNN theo Tờ khai 01/GTGT + **`{fmt(calc['hoan_sxkd_dtxd'])} đ`** "
+            f"hoàn thuế đầu vào SXKD & ĐTXD đơn vị đã chi chưa được tạm ứng hết."
+        )
+
+    # === BẢNG CHI TIẾT CÁC CHỈ TIÊU ===
+    summary_rows = [
+        {"Mã": "(A)", "Chỉ tiêu": "Thuế GTGT còn được khấu trừ kỳ trước chuyển sang (HĐ điện)", "Số tiền (VNĐ)": fmt(calc["du_truoc_dien"]), "Công thức / Nguồn": "Nhập tay"},
+        {"Mã": "(1)", "Chỉ tiêu": "Đầu vào: Hoạt động SXKD (không bao gồm mua điện TCTY)", "Số tiền (VNĐ)": fmt(calc["sxkd_ngoai"]), "Công thức / Nguồn": "(5) - (2) - (3) - (4)"},
+        {"Mã": "(2)", "Chỉ tiêu": "Đầu vào: Mua điện từ Tổng công ty", "Số tiền (VNĐ)": fmt(calc["mua_dien_tcty"]), "Công thức / Nguồn": "TA036 - Điện mua nội bộ (TK13311)"},
+        {"Mã": "(3)", "Chỉ tiêu": "Đầu vào: Nhận VTTB mua sắm tập trung điều động từ TCTY", "Số tiền (VNĐ)": fmt(calc["vttb_tcty"]), "Công thức / Nguồn": "TA036 - VTĐĐ từ TCTY (có thể sửa tay)"},
+        {"Mã": "(4)", "Chỉ tiêu": "Đầu vào: Đầu tư xây dựng", "Số tiền (VNĐ)": fmt(calc["dtxd"]), "Công thức / Nguồn": "TA036 - TK13313"},
+        {"Mã": "(5)", "Chỉ tiêu": "TỔNG THUẾ GTGT MUA VÀO TRONG KỲ", "Số tiền (VNĐ)": fmt(calc["tong_dau_vao"]), "Công thức / Nguồn": "(1) + (2) + (3) + (4)"},
+        {"Mã": "(6)", "Chỉ tiêu": "Đầu ra: Điện (DIEN01)", "Số tiền (VNĐ)": fmt(calc["ban_dien"]), "Công thức / Nguồn": "TA035 - DIEN01"},
+        {"Mã": "(7)", "Chỉ tiêu": "Đầu ra: Công suất phản kháng (CSPK02)", "Số tiền (VNĐ)": fmt(calc["ban_cspk"]), "Công thức / Nguồn": "TA035 - CSPK02"},
+        {"Mã": "(8)", "Chỉ tiêu": "Đầu ra: Sản xuất khác (1388ĐĐ, 4500TT, Thanh lý, Khác...)", "Số tiền (VNĐ)": fmt(calc["sx_khac"]), "Công thức / Nguồn": "(9) - (6) - (7)"},
+        {"Mã": "(9)", "Chỉ tiêu": "TỔNG THUẾ GTGT BÁN RA TRONG KỲ", "Số tiền (VNĐ)": fmt(calc["tong_dau_ra"]), "Công thức / Nguồn": "(6) + (7) + (8)"},
+        {"Mã": "(10)", "Chỉ tiêu": "THUẾ GTGT PHÁT SINH TRONG KỲ (Lên Tờ khai 01/GTGT)", "Số tiền (VNĐ)": fmt(calc["phat_sinh"]), "Công thức / Nguồn": "(9) - (5)"},
+        {"Mã": "(11)", "Chỉ tiêu": "Thuế GTGT bán điện, CSPK sau bù trừ mua điện & VTTB TCTY (*)", "Số tiền (VNĐ)": fmt(calc["dien_sau_bu_tru"]), "Công thức / Nguồn": "(6) + (7) - (2) - (3) - (A) [khi (10) > 0]"},
+        {"Mã": "(12)", "Chỉ tiêu": "Thuế GTGT còn được khấu trừ (**)", "Số tiền (VNĐ)": fmt(calc["con_duoc_khau_tru"]), "Công thức / Nguồn": "-(10) [khi (10) < 0]"},
+        {"Mã": "(13)", "Chỉ tiêu": "Trong đó: Khấu trừ HĐ điện nội bộ & nhận VTTB", "Số tiền (VNĐ)": fmt(calc["khau_tru_dien_noibo"]), "Công thức / Nguồn": "(2) + (3) + (A) - (6) - (7) [khi (12) > 0]"},
+        {"Mã": "(14)", "Chỉ tiêu": "Số tiền thuế GTGT TCTY đã cấp tạm ứng trong kỳ", "Số tiền (VNĐ)": fmt(calc["tcty_da_cap"]), "Công thức / Nguồn": "GL031 TK 3363611 / 3363613 (Điền tay hoặc điền sau ở Excel)"},
+        {"Mã": "(15)", "Chỉ tiêu": "TỔNG THUẾ GTGT ĐƠN VỊ CÒN ĐƯỢC CẤP", "Số tiền (VNĐ)": fmt(calc["con_duoc_cap"]), "Công thức / Nguồn": "(11) - (14) [khi (10)>0] hoặc (12) - (13) - (14)"},
+    ]
+
+    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True, height=595)
+
+    # === NÚT XUẤT FILE EXCEL MẪU EVNHCMC (CÓ SẴN CÔNG THỨC ĐỘNG) ===
+    st.divider()
+    excel_bytes = export_xintien_excel(calc, config)
+    st.download_button(
+        label="📥 Xuất File Excel Xin Tiền TCTY (Có sẵn công thức động)",
+        data=excel_bytes,
+        file_name=f"XinTien_GTGT_TCTY_{report_month}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        key=f"dl_xintien_{report_month}"
+    )
+
+
+# ============================================================
 # ĐỒNG BỘ VÀ TÍNH TOÁN DỮ LIỆU CẢ 4 SHEET
 # ============================================================
 def load_and_process_month_data(month: str, force_update_master: bool = False):
@@ -1406,12 +1574,13 @@ def main():
             if st.button("➕ Add Dữ Liệu Mới", key="btn_main_add", use_container_width=True, type="primary"):
                 dialog_add_data(selected_month)
 
-    # === TABS: CHỈ GIỮ 4 SHEET CỐT LÕI THEO YÊU CẦU ===
+    # === TABS: 5 SHEET CỐT LÕI ===
     tabs = st.tabs([
         "📊 Tổng Hợp",
         "🔍 Kiểm Dò",
         "📝 Bảng Kê 01",
-        "📄 Tờ Khai 01"
+        "📄 Tờ Khai 01",
+        "💰 Xin Tiền TCTY"
     ])
 
     with tabs[0]:
@@ -1422,6 +1591,8 @@ def main():
         render_tab_bangke(st.session_state.bangke01, st.session_state.config)
     with tabs[3]:
         render_tab_tokhai(st.session_state.tokhai01, st.session_state.config)
+    with tabs[4]:
+        render_tab_xintien(results, st.session_state.config)
 
 
 if __name__ == "__main__":
