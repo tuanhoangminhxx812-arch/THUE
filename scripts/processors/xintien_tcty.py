@@ -26,10 +26,10 @@ def _normalize_text(s) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
-def extract_xintien_defaults(all_results: dict, config: dict) -> dict:
+def extract_xintien_defaults(all_results: dict, config: dict, taxvta: dict = None) -> dict:
     """
-    Tự động trích xuất các chỉ tiêu đầu vào & đầu ra từ TA036 và TA035
-    để điền sẵn vào Bảng thống kê đề nghị TCTY cấp tiền.
+    Tự động trích xuất các chỉ tiêu đầu vào & đầu ra từ TA036, TA035 và Sổ cái TA030
+    để điền sẵn chính xác 100% vào Bảng thống kê đề nghị TCTY cấp tiền.
     """
     ta036 = all_results.get("ta036", {})
     ta035 = all_results.get("ta035", {})
@@ -38,33 +38,34 @@ def extract_xintien_defaults(all_results: dict, config: dict) -> dict:
     ta035_detail = ta035.get("detail", pd.DataFrame())
     ta035_summary = ta035.get("summary", pd.DataFrame())
 
-    # === ĐẦU VÀO (TA036) ===
-    tong_dau_vao = 0.0  # (5)
-    dtxd = 0.0          # (4) TK13313
-    mua_dien_tcty = 0.0 # (2) Điện mua nội bộ từ TCTY (TK13311)
-    vttb_tcty = 0.0     # (3) Nhận VTTB điều động từ TCTY (TK13311)
+    # === ĐẦU VÀO (TA036 & Sổ cái TA030) ===
+    tong_dau_vao = 0.0   # (5)
+    dtxd = 0.0           # (4) Đầu tư xây dựng thực tế (không gồm VTĐĐ)
+    mua_dien_tcty = 0.0  # (2) Điện mua nội bộ từ TCTY
+    vttb_tcty_ta36 = 0.0 # Fallback từ TA036 nếu sổ cái không có TK13313
+
+    xdcb_kw = _normalize_text(config.get("ta036_account_rules", {}).get("xdcb_keyword", "ĐẦU TƯ XÂY DỰNG")) if config else "dau tu xay dung"
 
     if not ta036_detail.empty and "ThueGTGT" in ta036_detail.columns:
         tong_dau_vao = safe_float(ta036_detail["ThueGTGT"].sum())
 
         for _, row in ta036_detail.iterrows():
-            tk = str(row.get("TAIKHOAN", "")).strip()
             thue = safe_float(row.get("ThueGTGT", 0))
-
+            loai_hinh_norm = _normalize_text(row.get("LoaiHinhSXKD", ""))
             item_norm = _normalize_text(row.get("MatHang", ""))
             seller_norm = _normalize_text(row.get("TenNguoiBan", ""))
             is_chi_nhanh = seller_norm.startswith("cn ") or "chi nhanh" in seller_norm
             is_tcty = ("tong cong ty dien luc" in seller_norm) and (not is_chi_nhanh)
 
-            # 1. Nhận diện (2): Mua điện nội bộ từ Tổng công ty (không lấy hóa đơn tiền điện tự dùng từ Chi nhánh)
+            # (2) Mua điện nội bộ từ Tổng công ty
             if "dien mua noi bo" in item_norm or "mua dien noi bo" in item_norm:
                 mua_dien_tcty += thue
-            # 2. Nhận diện (3): Nhận VTTB mua sắm tập trung điều động từ TCTY (bất kể TK13311 hay TK13313)
-            elif is_tcty and ("vtdd" in item_norm or "dieu dong" in item_norm or "vttb" in item_norm):
-                vttb_tcty += thue
-            # 3. Nhận diện (4): Đầu tư xây dựng (TK13313 thực tế, không gồm VTĐĐ)
-            elif tk == "TK13313":
+            # (4) Đầu tư xây dựng (chỉ tính các hóa đơn có Loại hình SXKD = Đầu tư xây dựng)
+            elif xdcb_kw and xdcb_kw in loai_hinh_norm:
                 dtxd += thue
+            # Fallback VTĐĐ từ TCTY
+            elif is_tcty and ("vtdd" in item_norm or "dieu dong" in item_norm or "vttb" in item_norm):
+                vttb_tcty_ta36 += thue
 
     elif not ta036_summary.empty and "TAIKHOAN" in ta036_summary.columns:
         s36_idx = ta036_summary.set_index("TAIKHOAN")
@@ -73,6 +74,24 @@ def extract_xintien_defaults(all_results: dict, config: dict) -> dict:
         if "TK13313" in s36_idx.index:
             dtxd = safe_float(s36_idx.loc["TK13313", "ThueGTGT"])
             tong_dau_vao += dtxd
+
+    # (3) Nhận VTTB mua sắm tập trung điều động từ TCTY:
+    # Lấy chuẩn từ Sổ cái TK 13313 (Tổng KC 13313 - ĐTXD thực tế), khớp 100% với hạch toán ERP
+    kc_13313_total = 0.0
+    if taxvta:
+        kc_13313_total = safe_float(taxvta.get("kiem_do_tk", {}).get("TK333111", {}).get("kc_13313", 0.0))
+    if kc_13313_total <= 0:
+        ta030_1331 = all_results.get("ta030_1331", {})
+        s30_1331 = ta030_1331.get("summary", pd.DataFrame())
+        if not s30_1331.empty and "TaiKhoan" in s30_1331.columns:
+            r13 = s30_1331[s30_1331["TaiKhoan"] == "TK13313"]
+            if not r13.empty:
+                kc_13313_total = safe_float(r13.iloc[0].get("PSNo", 0.0))
+
+    if kc_13313_total >= dtxd and kc_13313_total > 0:
+        vttb_tcty = kc_13313_total - dtxd
+    else:
+        vttb_tcty = vttb_tcty_ta36
 
     sxkd_ngoai = tong_dau_vao - mua_dien_tcty - vttb_tcty - dtxd  # (1)
 

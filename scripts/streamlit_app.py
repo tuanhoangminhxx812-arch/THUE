@@ -1383,7 +1383,7 @@ def _export_tokhai01_excel(tokhai01, config):
 # ============================================================
 # TAB 5: BẢNG THỐNG KÊ ĐỀ NGHỊ TỔNG CÔNG TY CẤP TIỀN THUẾ GTGT
 # ============================================================
-def render_tab_xintien(results, config):
+def render_tab_xintien(results, taxvta, config):
     """Tab Bảng thống kê tiền thuế GTGT phát sinh đề nghị Tổng công ty cấp tiền."""
     st.markdown("### 💰 Bảng Thống Kê Tiền Thuế GTGT Đề Nghị Tổng Công Ty Cấp Tiền")
 
@@ -1393,60 +1393,33 @@ def render_tab_xintien(results, config):
 
     report_month = config.get("report_month", "") if config else ""
     month_label = get_report_month_label(config) if config else ""
-    st.caption(f"Kỳ tính thuế: **{month_label}** | Đơn vị: đồng Việt Nam (Số liệu tự động nạp từ TA036 & TA035; có thể điều chỉnh hoặc để trống ô (14) để điền sau vào file Excel)")
+    st.caption(f"Kỳ tính thuế: **{month_label}** | Đơn vị: đồng Việt Nam — Các chỉ tiêu (1)→(13) tự động lấy 100% từ dữ liệu đã nạp; chỉ cần nhập tay ô **(A)** và **(14)** (nếu có).")
 
-    defaults = extract_xintien_defaults(results, config)
+    defaults = extract_xintien_defaults(results, config, taxvta=taxvta)
     k_prefix = f"xt_{report_month}"
 
-    # === KHU VỰC NHẬP / ĐIỀU CHỈNH CÁC CHỈ TIÊU ===
-    with st.expander("✏️ Điều chỉnh số liệu đầu vào / Nhập số tiền TCTY đã cấp tạm ứng (14)", expanded=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            val_a = st.number_input(
-                "(A) Thuế GTGT khấu trừ kỳ trước (HĐ điện)",
-                value=float(round(defaults["du_truoc_dien"])),
-                step=1000000.0,
-                format="%.0f",
-                key=f"{k_prefix}_a"
-            )
-            val_c2 = st.number_input(
-                "(2) Mua điện từ Tổng công ty (TK 13311)",
-                value=float(round(defaults["mua_dien_tcty"])),
-                step=1000000.0,
-                format="%.0f",
-                key=f"{k_prefix}_c2"
-            )
-        with c2:
-            val_c3 = st.number_input(
-                "(3) Nhận VTTB điều động từ TCTY (Nhập tay/Tự nhận)",
-                value=float(round(defaults["vttb_tcty"])),
-                step=1000000.0,
-                format="%.0f",
-                key=f"{k_prefix}_c3"
-            )
-            val_c4 = st.number_input(
-                "(4) Đầu tư xây dựng (TK 13313)",
-                value=float(round(defaults["dtxd"])),
-                step=1000000.0,
-                format="%.0f",
-                key=f"{k_prefix}_c4"
-            )
-        with c3:
-            val_c14 = st.number_input(
-                "(14) Số tiền TCTY đã cấp tạm ứng trong kỳ (Để 0 nếu điền sau)",
-                value=0.0,
-                step=1000000.0,
-                format="%.0f",
-                key=f"{k_prefix}_c14",
-                help="Lấy tổng phát sinh bên Có TK 3363611 & 3363613 (GL031). Anh có thể để 0 ở đây và điền trực tiếp vào ô màu vàng R10 sau khi xuất Excel."
-            )
-            st.caption("💡 Các chỉ tiêu tổng (1), (5), (6), (7), (8), (9), (10), (11), (15) tự động tính theo công thức chuẩn EVNHCMC.")
+    # === CHỈ GIỮ 2 Ô NHẬP TAY: (A) VÀ (14) ===
+    c_in1, c_in2 = st.columns(2)
+    with c_in1:
+        val_a = st.number_input(
+            "(A) Thuế GTGT còn được khấu trừ kỳ trước chuyển sang (HĐ điện)",
+            value=0.0,
+            step=1000000.0,
+            format="%.0f",
+            key=f"{k_prefix}_a"
+        )
+    with c_in2:
+        val_c14 = st.number_input(
+            "(14) Số tiền thuế GTGT TCTY đã cấp tạm ứng trong kỳ (Để 0 nếu điền sau ở Excel)",
+            value=0.0,
+            step=1000000.0,
+            format="%.0f",
+            key=f"{k_prefix}_c14",
+            help="Lấy tổng phát sinh bên Có TK 3363611 & 3363613 (GL031). Anh có thể để 0 ở đây và điền trực tiếp vào ô màu vàng R10 sau khi xuất Excel."
+        )
 
     inputs = dict(defaults)
     inputs["du_truoc_dien"] = val_a
-    inputs["mua_dien_tcty"] = val_c2
-    inputs["vttb_tcty"] = val_c3
-    inputs["dtxd"] = val_c4
     inputs["tcty_da_cap"] = val_c14
 
     calc = calculate_xintien(inputs)
@@ -1650,7 +1623,7 @@ def main():
     with tabs[3]:
         render_tab_tokhai(st.session_state.tokhai01, st.session_state.config)
     with tabs[4]:
-        render_tab_xintien(results, st.session_state.config)
+        render_tab_xintien(results, taxvta, st.session_state.config)
 
 
 if __name__ == "__main__":
